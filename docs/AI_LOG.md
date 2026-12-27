@@ -4,3 +4,4 @@
 |---|---|---|---|
 | 30/11/2026 | Claude (Anthropic) | Environment setup help (Docker, WSL, Python)| docs/, requirements.txt |
 | 01/12/2026 | Claude (Anthropic) | Checked T1 to T3 against the workshop code, wrote sections 4 to 7 of the validation form, installed test tools | docs/, requirements.txt |
+| 27/12/2026 | Claude (Anthropic) | Wrote the pytest API tests for F1 (sign up) and F2 (login), the probe.py reconnaissance script and the defect entries DEF-09 to DEF-12. Tests run and results checked by Cindia (7 passed, 3 xfailed); defects observed on screen and by script by Cindia | tests/api/conftest.py, tests/api/test_f1_signup.py, tests/api/test_f2_login.py, docs/defects.csv |
