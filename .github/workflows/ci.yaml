@@ -1,0 +1,97 @@
+# Author: CN
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 1 * * *"   # nightly, 01:00 UTC (02:00 in Paris)
+  workflow_dispatch:       # manual run from the Actions tab
+
+jobs:
+  api-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # ---------- Build / Setup ----------
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
+
+      - name: Start crAPI (Docker Compose)
+        working-directory: app/crapi/deploy/docker
+        run: docker compose -f docker-compose.yml --compatibility up -d
+
+      - name: Wait until crAPI is ready
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+              http://localhost:8888/identity/api/auth/login \
+              -H "Content-Type: application/json" \
+              -d '{"email":"ready@example.com","password":"x"}' || true)
+            echo "attempt $i: HTTP $code"
+            if [ "$code" = "401" ] || [ "$code" = "400" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "crAPI did not become ready in time"
+          exit 1
+
+      # ---------- API tests ----------
+      - name: Run API tests
+        run: |
+          mkdir -p reports
+          pytest tests/api -v \
+            --junitxml=reports/junit.xml \
+            --html=reports/report.html --self-contained-html
+
+      # ---------- Reporting ----------
+      - name: Add a results summary
+        if: always()
+        run: |
+          python - <<'EOF'
+          import os, xml.etree.ElementTree as ET
+          try:
+              suite = ET.parse("reports/junit.xml").getroot()
+              suite = suite if suite.tag == "testsuite" else suite[0]
+              total = int(suite.get("tests"))
+              failed = int(suite.get("failures")) + int(suite.get("errors"))
+              skipped = int(suite.get("skipped"))
+              passed = total - failed - skipped
+              rate = 100 * passed / total if total else 0
+              lines = [
+                  "## API test results",
+                  "| Total | Passed | Failed | Skipped or xfail | Duration (s) | Pass rate |",
+                  "|---|---|---|---|---|---|",
+                  f"| {total} | {passed} | {failed} | {skipped} | {suite.get('time')} | {rate:.0f} % |",
+              ]
+          except Exception as exc:
+              lines = [f"No test report available: {exc}"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("\n".join(lines) + "\n")
+          EOF
+
+      - name: Upload the test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: reports/
+
+      - name: Show crAPI logs if something failed
+        if: failure()
+        working-directory: app/crapi/deploy/docker
+        run: docker compose -f docker-compose.yml logs --tail 100
+
+      - name: Stop crAPI
+        if: always()
+        working-directory: app/crapi/deploy/docker
+        run: docker compose -f docker-compose.yml down -v
