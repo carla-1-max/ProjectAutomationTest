@@ -9,6 +9,7 @@ import requests
 BASE_URL = "http://localhost:8888"
 AUTH_URL = f"{BASE_URL}/identity/api/auth"
 VALID_PASSWORD = "Test@1234"  # test password for the local crAPI only
+VERIFY_SSL = False  # local crAPI, no certificate check needed
 
 
 def new_user(password=VALID_PASSWORD, name="Cindia"):
