@@ -17,3 +17,7 @@ def validate_coupon_amount(amount: int | float) -> int | float:
         raise ValueError("amount must be strictly positive")
     return amount
 
+def validate_problem_details(details: str, min_length: int = 10) -> str:
+    """Valide une description problem_details (longueur minimale après strip)."""
+    raise NotImplementedError("Règle non implémentée (étape TDD Red)")
+
