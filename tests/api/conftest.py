@@ -10,11 +10,7 @@ import requests
 BASE_URL = os.getenv("CRAPI_BASE_URL", "http://localhost:8888")
 AUTH_URL = f"{BASE_URL}/identity/api/auth"
 VALID_PASSWORD = "Test@1234"  # test password for the local crAPI only
-<<<<<<< Updated upstream
-VERIFY_SSL = False  # local crAPI, no certificate check needed
-=======
 VERIFY_SSL = os.getenv("CRAPI_VERIFY_SSL", "false").lower() in ("1", "true", "yes")
->>>>>>> Stashed changes
 
 
 def new_user(password=VALID_PASSWORD, name="Cindia"):
