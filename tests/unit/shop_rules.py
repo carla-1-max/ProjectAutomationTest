@@ -11,5 +11,9 @@ def validate_order_quantity(quantity: int) -> int:
 
 def validate_coupon_amount(amount: int | float) -> int | float:
     """Valide un montant de coupon (attendu : nombre strictement positif)."""
-    raise NotImplementedError("Règle non implémentée (étape TDD Red)")
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        raise TypeError("amount must be a number")
+    if amount <= 0:
+        raise ValueError("amount must be strictly positive")
+    return amount
 
