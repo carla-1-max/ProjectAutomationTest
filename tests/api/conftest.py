@@ -1,15 +1,20 @@
-# Author: CN
-"""Shared helpers for the crAPI API tests (F1 sign up, F2 login)."""
+# Author: CN (updated: CB - VERIFY_SSL)
+"""Shared helpers for the crAPI API tests (F1 sign up, F2 login, F3, F4)."""
+import os
 import random
 import uuid
 
 import pytest
 import requests
 
-BASE_URL = "http://localhost:8888"
+BASE_URL = os.getenv("CRAPI_BASE_URL", "http://localhost:8888")
 AUTH_URL = f"{BASE_URL}/identity/api/auth"
 VALID_PASSWORD = "Test@1234"  # test password for the local crAPI only
+<<<<<<< Updated upstream
 VERIFY_SSL = False  # local crAPI, no certificate check needed
+=======
+VERIFY_SSL = os.getenv("CRAPI_VERIFY_SSL", "false").lower() in ("1", "true", "yes")
+>>>>>>> Stashed changes
 
 
 def new_user(password=VALID_PASSWORD, name="Cindia"):
@@ -25,7 +30,12 @@ def new_user(password=VALID_PASSWORD, name="Cindia"):
 @pytest.fixture
 def signup():
     def _signup(user):
-        return requests.post(f"{AUTH_URL}/signup", json=user, timeout=20)
+        return requests.post(
+            f"{AUTH_URL}/signup",
+            json=user,
+            timeout=20,
+            verify=VERIFY_SSL,
+        )
     return _signup
 
 
@@ -36,6 +46,7 @@ def login():
             f"{AUTH_URL}/login",
             json={"email": email, "password": password},
             timeout=20,
+            verify=VERIFY_SSL,
         )
     return _login
 
