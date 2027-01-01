@@ -1,0 +1,3 @@
+[run]
+source = tests/unit
+omit = tests/unit/test_*

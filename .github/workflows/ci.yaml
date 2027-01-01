@@ -10,12 +10,80 @@ on:
   workflow_dispatch:       # manual run from the Actions tab
 
 jobs:
+  # ---------- Stage: unit tests and coverage (no Docker needed) ----------
+  unit-tests:
+    name: Unit tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests with coverage
+        run: |
+          mkdir -p reports
+          python -m pytest tests/unit -v \
+            --cov --cov-report=term \
+            --cov-report=xml:reports/coverage.xml \
+            --cov-report=html:reports/htmlcov \
+            --junitxml=reports/junit-unit.xml
+
+      - name: Upload the unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-reports
+          path: reports/
+
+  # ---------- Stage: BDD scenarios (pytest-bdd) ----------
+  bdd-tests:
+    name: BDD scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run BDD scenarios
+        run: |
+          mkdir -p reports
+          python -m pytest tests/bdd -v \
+            --junitxml=reports/junit-bdd.xml \
+            --html=reports/bdd-report.html --self-contained-html
+
+      - name: Upload the BDD reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bdd-reports
+          path: reports/
+
+  # ---------- Stage: build, setup and API tests against crAPI ----------
   api-tests:
+    name: API tests (crAPI in Docker)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      # ---------- Build / Setup ----------
+      # Build / Setup
       - name: Check out the repository
         uses: actions/checkout@v4
 
@@ -45,45 +113,19 @@ jobs:
           echo "crAPI did not become ready in time"
           exit 1
 
-      # ---------- API tests ----------
+      # API tests
       - name: Run API tests
         run: |
           mkdir -p reports
-          pytest tests/api -v \
-            --junitxml=reports/junit.xml \
-            --html=reports/report.html --self-contained-html
+          python -m pytest tests/api -v \
+            --junitxml=reports/junit-api.xml \
+            --html=reports/api-report.html --self-contained-html
 
-      # ---------- Reporting ----------
-      - name: Add a results summary
-        if: always()
-        run: |
-          python - <<'EOF'
-          import os, xml.etree.ElementTree as ET
-          try:
-              suite = ET.parse("reports/junit.xml").getroot()
-              suite = suite if suite.tag == "testsuite" else suite[0]
-              total = int(suite.get("tests"))
-              failed = int(suite.get("failures")) + int(suite.get("errors"))
-              skipped = int(suite.get("skipped"))
-              passed = total - failed - skipped
-              rate = 100 * passed / total if total else 0
-              lines = [
-                  "## API test results",
-                  "| Total | Passed | Failed | Skipped or xfail | Duration (s) | Pass rate |",
-                  "|---|---|---|---|---|---|",
-                  f"| {total} | {passed} | {failed} | {skipped} | {suite.get('time')} | {rate:.0f} % |",
-              ]
-          except Exception as exc:
-              lines = [f"No test report available: {exc}"]
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("\n".join(lines) + "\n")
-          EOF
-
-      - name: Upload the test reports
+      - name: Upload the API test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: api-reports
           path: reports/
 
       - name: Show crAPI logs if something failed
@@ -95,3 +137,71 @@ jobs:
         if: always()
         working-directory: app/crapi/deploy/docker
         run: docker compose -f docker-compose.yml down -v
+
+  # ---------- Stage: consolidated report ----------
+  report:
+    name: Consolidated report
+    runs-on: ubuntu-latest
+    needs: [unit-tests, bdd-tests, api-tests]
+    if: always()
+
+    steps:
+      - name: Download all the reports
+        uses: actions/download-artifact@v4
+        with:
+          path: all-reports
+
+      - name: Write the results summary
+        run: |
+          python3 - <<'EOF'
+          import os
+          import xml.etree.ElementTree as ET
+
+          suites = [
+              ("Unit", "all-reports/unit-reports/junit-unit.xml"),
+              ("BDD", "all-reports/bdd-reports/junit-bdd.xml"),
+              ("API", "all-reports/api-reports/junit-api.xml"),
+          ]
+          lines = [
+              "## Test results",
+              "| Suite | Total | Passed | Failed | Skipped or expected failures | Duration (s) |",
+              "|---|---|---|---|---|---|",
+          ]
+          sum_total = sum_passed = sum_failed = sum_skipped = 0
+          sum_time = 0.0
+          for name, path in suites:
+              try:
+                  root = ET.parse(path).getroot()
+                  suite = root if root.tag == "testsuite" else root[0]
+                  total = int(suite.get("tests"))
+                  failed = int(suite.get("failures")) + int(suite.get("errors"))
+                  skipped = int(suite.get("skipped"))
+                  passed = total - failed - skipped
+                  seconds = float(suite.get("time"))
+                  lines.append(f"| {name} | {total} | {passed} | {failed} | {skipped} | {seconds:.1f} |")
+                  sum_total += total
+                  sum_passed += passed
+                  sum_failed += failed
+                  sum_skipped += skipped
+                  sum_time += seconds
+              except Exception as exc:
+                  lines.append(f"| {name} | no report ({exc}) | | | | |")
+
+          lines.append(f"| **All** | **{sum_total}** | **{sum_passed}** | **{sum_failed}** | **{sum_skipped}** | **{sum_time:.1f}** |")
+          executed = sum_passed + sum_failed
+          rate = 100 * sum_passed / executed if executed else 0
+          lines.append("")
+          lines.append(f"Pass rate on executed tests (passed / (passed + failed)): **{rate:.0f} %**. "
+                       "Skipped tests and expected failures (known defects) are not counted as executed.")
+
+          try:
+              cov = ET.parse("all-reports/unit-reports/coverage.xml").getroot()
+              lines.append("")
+              lines.append(f"Line coverage of the unit-tested code: **{100 * float(cov.get('line-rate')):.0f} %**.")
+          except Exception as exc:
+              lines.append("")
+              lines.append(f"No coverage report available: {exc}")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("\n".join(lines) + "\n")
+          EOF
