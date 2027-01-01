@@ -5,6 +5,7 @@ import os
 import quopri
 import re
 import time
+import html
 
 import pytest
 import requests
@@ -61,6 +62,14 @@ def _extract_vin_and_pin(blob):
         return combined.group(1), combined.group(2)
     return None, None
 
+def _message_text(item):
+    """Readable text of a MailHog message: decode quoted-printable, drop HTML tags."""
+    body = item.get("Content", {}).get("Body", "") if isinstance(item, dict) else ""
+    decoded = quopri.decodestring(body.encode("utf-8", errors="ignore")).decode(
+        "utf-8", errors="ignore"
+    )
+    text = html.unescape(re.sub(r"<[^>]+>", " ", decoded))
+    return re.sub(r"\s+", " ", text)
 
 def _get_json_safe(url, timeout=10):
     try:
@@ -84,7 +93,9 @@ def _wait_for_vehicle_details(email, timeout=MAILHOG_WAIT_TIMEOUT, interval=MAIL
             for item in payload.get("items", []):
                 raw = _decode_blob(json.dumps(item, ensure_ascii=False))
                 if target_email in raw.lower():
-                    vin, pincode = _extract_vin_and_pin(raw)
+                    vin, pincode = _extract_vin_and_pin(_message_text(item))
+                    if not (vin and pincode):
+                        vin, pincode = _extract_vin_and_pin(raw)
                     if vin and pincode:
                         return vin, pincode
 
