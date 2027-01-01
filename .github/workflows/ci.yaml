@@ -128,6 +128,27 @@ jobs:
           name: api-reports
           path: reports/
 
+      - name: Diagnostic - e-mails received by MailHog
+        if: always()
+        run: |
+          echo "--- MailHog messages (date | recipient | subject) ---"
+          curl -s http://localhost:8025/api/v2/messages -o /tmp/mailhog.json || true
+          python3 - <<'EOF'
+          import json
+          try:
+              data = json.load(open("/tmp/mailhog.json"))
+              print("total:", data.get("total"))
+              for item in data.get("items", []):
+                  h = item["Content"]["Headers"]
+                  print(h.get("Date", [""])[0], "|", h.get("To", [""])[0], "|", h.get("Subject", [""])[0])
+          except Exception as exc:
+              print("could not read MailHog:", exc)
+          EOF
+          echo "--- mail-related lines in the identity log ---"
+          docker logs crapi-identity 2>&1 | grep -i -E "mail|smtp|vehicle" | tail -30 || true
+          echo "--- mail-related lines in the workshop log ---"
+          docker logs crapi-workshop 2>&1 | grep -i -E "mail|smtp" | tail -20 || true
+
       - name: Show crAPI logs if something failed
         if: failure()
         working-directory: app/crapi/deploy/docker
