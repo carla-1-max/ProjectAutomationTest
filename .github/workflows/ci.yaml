@@ -134,13 +134,23 @@ jobs:
           echo "--- MailHog messages (date | recipient | subject) ---"
           curl -s http://localhost:8025/api/v2/messages -o /tmp/mailhog.json || true
           python3 - <<'EOF'
-          import json
+          import html, json, quopri, re
           try:
               data = json.load(open("/tmp/mailhog.json"))
               print("total:", data.get("total"))
               for item in data.get("items", []):
                   h = item["Content"]["Headers"]
                   print(h.get("Date", [""])[0], "|", h.get("To", [""])[0], "|", h.get("Subject", [""])[0])
+              print("--- decoded text around the VIN in each Welcome e-mail ---")
+              for item in data.get("items", []):
+                  h = item["Content"]["Headers"]
+                  if "Welcome" not in h.get("Subject", [""])[0]:
+                      continue
+                  body = item["Content"].get("Body", "")
+                  dec = quopri.decodestring(body.encode("utf-8", errors="ignore")).decode("utf-8", errors="ignore")
+                  text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", dec)))
+                  start = max(text.find("Your vehicle"), 0)
+                  print(h.get("To", [""])[0], "|", repr(text[start:start + 110]), "| body chars:", len(body))
           except Exception as exc:
               print("could not read MailHog:", exc)
           EOF
