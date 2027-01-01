@@ -1,4 +1,4 @@
-"""F4 Add vehicle - API tests (TC-F4-01, TC-F4-02, TC-F4-03)."""
+﻿"""F4 Add vehicle - API tests (TC-F4-01, TC-F4-02, TC-F4-03)."""
 import base64
 import json
 import os
@@ -9,6 +9,7 @@ import html
 
 import pytest
 import requests
+import email.policy
 
 from conftest import BASE_URL, VALID_PASSWORD, VERIFY_SSL
 
@@ -63,12 +64,29 @@ def _extract_vin_and_pin(blob):
     return None, None
 
 def _message_text(item):
-    """Readable text of a MailHog message: decode quoted-printable, drop HTML tags."""
-    body = item.get("Content", {}).get("Body", "") if isinstance(item, dict) else ""
-    decoded = quopri.decodestring(body.encode("utf-8", errors="ignore")).decode(
-        "utf-8", errors="ignore"
-    )
-    text = html.unescape(re.sub(r"<[^>]+>", " ", decoded))
+    """Readable text of a MailHog message.
+
+    Reads the raw message (Raw.Data): on GitHub Actions the Content.Body field
+    is empty, while the raw message always holds the full e-mail. The email
+    module decodes it whatever its encoding (quoted-printable, base64) or structure.
+    """
+    if not isinstance(item, dict):
+        return ""
+    raw = item.get("Raw", {}).get("Data", "")
+    parts = []
+    if raw:
+        msg = email.message_from_string(raw, policy=email.policy.default)
+        for part in msg.walk():
+            if part.get_content_maintype() == "text":
+                parts.append(part.get_content())
+    if not parts:
+        body = item.get("Content", {}).get("Body", "")
+        parts.append(
+            quopri.decodestring(body.encode("utf-8", errors="ignore")).decode(
+                "utf-8", errors="ignore"
+            )
+        )
+    text = html.unescape(re.sub(r"<[^>]+>", " ", " ".join(parts)))
     return re.sub(r"\s+", " ", text)
 
 def _get_json_safe(url, timeout=10):
@@ -146,7 +164,7 @@ def test_tc_f4_01_valid_vin_and_pin_adds_vehicle(registered_user, login):
             timeout=20,
             verify=VERIFY_SSL,
         )
-        pytest.xfail(
+        pytest.fail(
             f"No VIN/PIN email received in MailHog within {MAILHOG_WAIT_TIMEOUT}s "
             f"for {email} (GET /vehicles status={vehicles_resp.status_code})"
         )
