@@ -1,13 +1,19 @@
-"""Règles métier isolées pour l'exercice TDD (T1 : quantité boutique)."""
+"""Règles métier isolées pour l'exercice TDD (T1, T2, T3)."""
+
+MIN_ORDER_QUANTITY = 1
+MAX_ORDER_QUANTITY = 10
 
 
 def validate_order_quantity(quantity: int) -> int:
     """Valide une quantité de commande (attendu : entier entre 1 et 10)."""
     if isinstance(quantity, bool) or not isinstance(quantity, int):
         raise TypeError("quantity must be an int")
-    if not 1 <= quantity <= 10:
-        raise ValueError("quantity must be between 1 and 10")
+    if not MIN_ORDER_QUANTITY <= quantity <= MAX_ORDER_QUANTITY:
+        raise ValueError(
+            f"quantity must be between {MIN_ORDER_QUANTITY} and {MAX_ORDER_QUANTITY}"
+        )
     return quantity
+
 
 def validate_coupon_amount(amount: int | float) -> int | float:
     """Valide un montant de coupon (attendu : nombre strictement positif)."""
@@ -25,4 +31,3 @@ def validate_problem_details(details: str, min_length: int = 10) -> str:
     if len(details.strip()) < min_length:
         raise ValueError(f"details must be at least {min_length} characters long")
     return details
-
