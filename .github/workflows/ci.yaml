@@ -134,23 +134,30 @@ jobs:
           echo "--- MailHog messages (date | recipient | subject) ---"
           curl -s http://localhost:8025/api/v2/messages -o /tmp/mailhog.json || true
           python3 - <<'EOF'
-          import html, json, quopri, re
+          import email, html, json, re
+          from email import policy
           try:
               data = json.load(open("/tmp/mailhog.json"))
               print("total:", data.get("total"))
               for item in data.get("items", []):
                   h = item["Content"]["Headers"]
                   print(h.get("Date", [""])[0], "|", h.get("To", [""])[0], "|", h.get("Subject", [""])[0])
-              print("--- decoded text around the VIN in each Welcome e-mail ---")
+              print("--- Welcome e-mails read from the raw message ---")
               for item in data.get("items", []):
                   h = item["Content"]["Headers"]
                   if "Welcome" not in h.get("Subject", [""])[0]:
                       continue
-                  body = item["Content"].get("Body", "")
-                  dec = quopri.decodestring(body.encode("utf-8", errors="ignore")).decode("utf-8", errors="ignore")
-                  text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", dec)))
-                  start = max(text.find("Your vehicle"), 0)
-                  print(h.get("To", [""])[0], "|", repr(text[start:start + 110]), "| body chars:", len(body))
+                  raw = item.get("Raw", {}).get("Data", "")
+                  msg = email.message_from_string(raw, policy=policy.default)
+                  parts = [p.get_content() for p in msg.walk() if p.get_content_maintype() == "text"]
+                  text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(" ".join(parts))))
+                  vin = re.search(r"VIN:\s*([A-Z0-9]{17})", text)
+                  pin = re.search(r"Pincode:\s*(\d{4})", text)
+                  print(h.get("To", [""])[0], "| type:", msg.get_content_type(),
+                        "| encoding:", msg.get("Content-Transfer-Encoding"),
+                        "| raw chars:", len(raw),
+                        "| VIN:", vin.group(1) if vin else None,
+                        "| PIN:", pin.group(1) if pin else None)
           except Exception as exc:
               print("could not read MailHog:", exc)
           EOF
