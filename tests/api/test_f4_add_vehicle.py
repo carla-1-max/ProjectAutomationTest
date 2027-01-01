@@ -1,4 +1,6 @@
 """F4 Add vehicle - API tests (TC-F4-01, TC-F4-02, TC-F4-03)."""
+import base64
+import json
 import os
 import quopri
 import re
@@ -10,6 +12,8 @@ import requests
 from conftest import BASE_URL, VALID_PASSWORD, VERIFY_SSL
 
 MAILHOG_URL = os.getenv("MAILHOG_URL", "http://127.0.0.1:8025")
+MAILHOG_WAIT_TIMEOUT = float(os.getenv("MAILHOG_WAIT_TIMEOUT", "45"))
+MAILHOG_POLL_INTERVAL = float(os.getenv("MAILHOG_POLL_INTERVAL", "2"))
 
 
 def _auth_headers(registered_user, login):
@@ -20,53 +24,100 @@ def _auth_headers(registered_user, login):
 
 
 def _decode_blob(raw_text):
-    text = quopri.decodestring(raw_text.encode("utf-8", errors="ignore")).decode(
-        "utf-8", errors="ignore"
+    qp_decoded = quopri.decodestring(
+        raw_text.encode("utf-8", errors="ignore")
+    ).decode("utf-8", errors="ignore")
+
+    b64_chunks = []
+    for match in re.findall(r"[A-Za-z0-9+/=]{24,}", raw_text):
+        try:
+            padded = match + "=" * (-len(match) % 4)
+            decoded = base64.b64decode(padded, validate=False).decode(
+                "utf-8", errors="ignore"
+            )
+            if any(k in decoded.lower() for k in ("vin", "pin", "vehicle", "welcome")):
+                b64_chunks.append(decoded)
+        except Exception:
+            continue
+
+    return "\n".join([raw_text, qp_decoded, *b64_chunks])
+
+
+def _extract_vin_and_pin(blob):
+    vin_match = re.search(
+        r"\bVIN\b[^A-Z0-9\n]{0,20}([A-Z0-9]{10,20})", blob, re.IGNORECASE
     )
-    return f"{raw_text}\n{text}"
-
-
-def _wait_for_vehicle_details(email, timeout=25):
-    """Poll MailHog/Mailpit for the welcome email containing VIN and Pincode."""
-    deadline = time.time() + timeout
-    pattern = re.compile(
+    pin_match = re.search(
+        r"\bPin(?:\s*code)?\b[^0-9\n]{0,20}(\d{4})", blob, re.IGNORECASE
+    )
+    if vin_match and pin_match:
+        return vin_match.group(1), pin_match.group(1) if False else pin_match.group(1)
+    combined = re.search(
         r"VIN[^A-Z0-9]*([A-Z0-9]{10,20}).*?Pin(?:\s*code)?[^0-9]*(\d{4})",
+        blob,
         re.IGNORECASE | re.DOTALL,
     )
+    if combined:
+        return combined.group(1), combined.group(2)
+    return None, None
 
-    while time.time() < deadline:
+
+def _get_json_safe(url, timeout=10):
+    try:
+        resp = requests.get(url, timeout=timeout)
+        if resp.status_code == 200:
+            return resp.json(), resp.text
+    except requests.RequestException:
+        return None, ""
+    return None, ""
+
+
+def _wait_for_vehicle_details(email, timeout=MAILHOG_WAIT_TIMEOUT, interval=MAILHOG_POLL_INTERVAL):
+    """Poll MailHog/Mailpit for the welcome email containing VIN and Pincode."""
+    deadline = time.monotonic() + timeout
+    target_email = email.lower()
+
+    while time.monotonic() < deadline:
         # MailHog API v2
-        r = requests.get(f"{MAILHOG_URL}/api/v2/messages", timeout=10)
-        if r.status_code == 200:
-            for item in r.json().get("items", []):
-                raw = _decode_blob(str(item))
-                if email.lower() in raw.lower():
-                    match = pattern.search(raw)
-                    if match:
-                        return match.group(1), match.group(2)
+        payload, _ = _get_json_safe(f"{MAILHOG_URL}/api/v2/messages", timeout=10)
+        if isinstance(payload, dict):
+            for item in payload.get("items", []):
+                raw = _decode_blob(json.dumps(item, ensure_ascii=False))
+                if target_email in raw.lower():
+                    vin, pincode = _extract_vin_and_pin(raw)
+                    if vin and pincode:
+                        return vin, pincode
 
         # Fallback Mailpit / MailHog API v1
-        r_mp = requests.get(f"{MAILHOG_URL}/api/v1/messages", timeout=10)
-        if r_mp.status_code == 200:
-            payload = r_mp.json()
-            messages = payload.get("messages", []) if isinstance(payload, dict) else payload
+        payload_mp, _ = _get_json_safe(f"{MAILHOG_URL}/api/v1/messages", timeout=10)
+        if payload_mp is not None:
+            messages = (
+                payload_mp.get("messages", [])
+                if isinstance(payload_mp, dict)
+                else payload_mp
+            )
             for msg in messages:
-                raw_msg = _decode_blob(str(msg))
-                if email.lower() in raw_msg.lower():
-                    match = pattern.search(raw_msg)
-                    if match:
-                        return match.group(1), match.group(2)
+                raw_msg = _decode_blob(json.dumps(msg, ensure_ascii=False))
+                if target_email in raw_msg.lower():
+                    vin, pincode = _extract_vin_and_pin(raw_msg)
+                    if vin and pincode:
+                        return vin, pincode
                     msg_id = msg.get("ID") if isinstance(msg, dict) else None
                     if msg_id:
-                        detail = requests.get(
+                        _, detail_text = _get_json_safe(
                             f"{MAILHOG_URL}/api/v1/message/{msg_id}", timeout=10
                         )
-                        if detail.status_code == 200:
-                            decoded_detail = _decode_blob(detail.text)
-                            match = pattern.search(decoded_detail)
-                            if match:
-                                return match.group(1), match.group(2)
-        time.sleep(1)
+                        if detail_text:
+                            vin, pincode = _extract_vin_and_pin(
+                                _decode_blob(detail_text)
+                            )
+                            if vin and pincode:
+                                return vin, pincode
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(interval, remaining))
 
     return None, None
 
@@ -78,16 +129,15 @@ def test_tc_f4_01_valid_vin_and_pin_adds_vehicle(registered_user, login):
 
     vin, pincode = _wait_for_vehicle_details(email)
     if not vin or not pincode:
-        # Vérifie si crAPI n'envoie pas le mail véhicule sur un signup API direct
         vehicles_resp = requests.get(
             f"{BASE_URL}/identity/api/v2/vehicle/vehicles",
             headers=headers,
             timeout=20,
             verify=VERIFY_SSL,
         )
-        pytest.skip(
-            f"No VIN/PIN email received in MailHog for {email} "
-            f"(GET /vehicles status={vehicles_resp.status_code})"
+        pytest.fail(
+            f"No VIN/PIN email received in MailHog within {MAILHOG_WAIT_TIMEOUT}s "
+            f"for {email} (GET /vehicles status={vehicles_resp.status_code})"
         )
 
     response = requests.post(
