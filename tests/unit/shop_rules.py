@@ -3,6 +3,7 @@
 MIN_ORDER_QUANTITY = 1
 MAX_ORDER_QUANTITY = 10
 MIN_COUPON_AMOUNT = 0
+DEFAULT_MIN_PROBLEM_DETAILS_LENGTH = 10
 
 
 def _ensure_real_number(value: int | float, field_name: str) -> None:
@@ -30,7 +31,9 @@ def validate_coupon_amount(amount: int | float) -> int | float:
     return amount
 
 
-def validate_problem_details(details: str, min_length: int = 10) -> str:
+def validate_problem_details(
+    details: str, min_length: int = DEFAULT_MIN_PROBLEM_DETAILS_LENGTH
+) -> str:
     """Valide une description problem_details (longueur minimale après strip)."""
     if isinstance(details, bool) or not isinstance(details, str):
         raise TypeError("details must be a string")
