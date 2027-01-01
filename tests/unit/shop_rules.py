@@ -2,6 +2,13 @@
 
 MIN_ORDER_QUANTITY = 1
 MAX_ORDER_QUANTITY = 10
+MIN_COUPON_AMOUNT = 0
+
+
+def _ensure_real_number(value: int | float, field_name: str) -> None:
+    """Lève une TypeError si la valeur est un booléen ou n'est pas un nombre."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{field_name} must be a number")
 
 
 def validate_order_quantity(quantity: int) -> int:
@@ -17,9 +24,8 @@ def validate_order_quantity(quantity: int) -> int:
 
 def validate_coupon_amount(amount: int | float) -> int | float:
     """Valide un montant de coupon (attendu : nombre strictement positif)."""
-    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
-        raise TypeError("amount must be a number")
-    if amount <= 0:
+    _ensure_real_number(amount, "amount")
+    if amount <= MIN_COUPON_AMOUNT:
         raise ValueError("amount must be strictly positive")
     return amount
 
